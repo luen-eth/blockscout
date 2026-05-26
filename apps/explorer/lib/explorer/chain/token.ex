@@ -359,6 +359,7 @@ defmodule Explorer.Chain.Token do
           Chain.paging_options()
           | {:sorting, SortingHelper.sorting_params()}
           | {:token_type, [String.t()]}
+          | {:holders_count_gt, non_neg_integer()}
           | {:necessity_by_association, map()}
           | Chain.show_scam_tokens?()
         ]) :: [__MODULE__.t()]
@@ -390,6 +391,64 @@ defmodule Explorer.Chain.Token do
             {:some, filter_term} -> apply_fts_filter(sorted_paginated_query, filter_term)
             _ -> sorted_paginated_query
           end
+      end
+
+    filtered_query
+    |> Chain.select_repo(options).all()
+  end
+
+  @doc """
+  Searches tokens by contract address hash, token name, or symbol using substring matching.
+
+  It accepts optional filtering by token type and minimum holders count.
+  """
+  @spec search(String.t(), [
+          Chain.paging_options()
+          | {:sorting, SortingHelper.sorting_params()}
+          | {:token_type, [String.t()]}
+          | {:holders_count_gt, non_neg_integer()}
+          | {:necessity_by_association, map()}
+          | Chain.show_scam_tokens?()
+        ]) :: [__MODULE__.t()]
+  def search(filter, options \\ []) when is_binary(filter) do
+    paging_options = Keyword.get(options, :paging_options, Chain.default_paging_options())
+    token_type = Keyword.get(options, :token_type, nil)
+    sorting = Keyword.get(options, :sorting, [])
+    holders_count_gt = Keyword.get(options, :holders_count_gt, nil)
+
+    necessity_by_association =
+      Keyword.get(options, :necessity_by_association, %{
+        :contract_address => :optional
+      })
+
+    trimmed_filter = String.trim(filter)
+    escaped_filter_pattern = escape_search_pattern(trimmed_filter)
+
+    sorted_paginated_query =
+      Token
+      |> Chain.join_associations(necessity_by_association)
+      |> ExplorerHelper.maybe_hide_scam_addresses_with_select(:contract_address_hash, options)
+      |> apply_filter(token_type)
+      |> maybe_apply_holders_count_gt_filter(holders_count_gt)
+      |> SortingHelper.apply_sorting(sorting, @default_sorting)
+      |> SortingHelper.page_with_sorting(paging_options, sorting, @default_sorting)
+
+    filtered_query =
+      case Chain.string_to_address_hash(trimmed_filter) do
+        {:ok, address_hash} ->
+          from(t in sorted_paginated_query,
+            where:
+              t.contract_address_hash == ^address_hash or
+                fragment("? ILIKE ?", t.name, ^escaped_filter_pattern) or
+                fragment("? ILIKE ?", t.symbol, ^escaped_filter_pattern)
+          )
+
+        :error ->
+          from(t in sorted_paginated_query,
+            where:
+              fragment("? ILIKE ?", t.name, ^escaped_filter_pattern) or
+                fragment("? ILIKE ?", t.symbol, ^escaped_filter_pattern)
+          )
       end
 
     filtered_query
@@ -443,6 +502,25 @@ defmodule Explorer.Chain.Token do
 
   defp apply_filter(query, token_types) when is_list(token_types) do
     from(t in query, where: t.type in ^token_types)
+  end
+
+  defp maybe_apply_holders_count_gt_filter(query, nil), do: query
+
+  defp maybe_apply_holders_count_gt_filter(query, holders_count_gt) when is_integer(holders_count_gt) do
+    from(t in query, where: t.holder_count > ^holders_count_gt)
+  end
+
+  defp maybe_apply_holders_count_gt_filter(query, _), do: query
+
+  @spec escape_search_pattern(String.t()) :: String.t()
+  defp escape_search_pattern(search_string) do
+    escaped_search_string =
+      search_string
+      |> String.replace("\\", "\\\\")
+      |> String.replace("%", "\\%")
+      |> String.replace("_", "\\_")
+
+    "%#{escaped_search_string}%"
   end
 
   def get_by_contract_address_hash(hash, options) do

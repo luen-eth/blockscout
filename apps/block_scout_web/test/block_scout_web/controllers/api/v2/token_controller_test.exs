@@ -986,6 +986,93 @@ defmodule BlockScoutWeb.API.V2.TokenControllerTest do
 
       compare_item(token, token_json)
     end
+
+    test "searches tokens by case-insensitive substring in name and symbol", %{conn: conn} do
+      token_match_name = insert(:token, name: "TokenAxName", symbol: "TNX")
+      token_match_symbol = insert(:token, name: "AnotherToken", symbol: "AXSYM")
+      token_no_match = insert(:token, name: "NoMatch", symbol: "NOPE")
+
+      request = get(conn, "/api/v2/tokens/search", %{"q" => "ax"})
+      assert %{"items" => items} = json_response(request, 200)
+
+      address_hashes = Enum.map(items, & &1["address_hash"])
+
+      assert Address.checksum(token_match_name.contract_address_hash) in address_hashes
+      assert Address.checksum(token_match_symbol.contract_address_hash) in address_hashes
+      refute Address.checksum(token_no_match.contract_address_hash) in address_hashes
+    end
+
+    test "search filters tokens by single and multiple token types", %{conn: conn} do
+      erc20_token = insert(:token, name: "FilterAx20", type: "ERC-20")
+      erc721_token = insert(:token, name: "FilterAx721", type: "ERC-721")
+      erc1155_token = insert(:token, name: "FilterAx1155", type: "ERC-1155")
+
+      request_single = get(conn, "/api/v2/tokens/search", %{"q" => "ax", "type" => "ERC-721"})
+      assert %{"items" => single_type_items} = json_response(request_single, 200)
+      assert Enum.all?(single_type_items, &(&1["type"] == "ERC-721"))
+
+      single_type_hashes = Enum.map(single_type_items, & &1["address_hash"])
+      assert Address.checksum(erc721_token.contract_address_hash) in single_type_hashes
+      refute Address.checksum(erc20_token.contract_address_hash) in single_type_hashes
+      refute Address.checksum(erc1155_token.contract_address_hash) in single_type_hashes
+
+      request_multiple = get(conn, "/api/v2/tokens/search", %{"q" => "ax", "type" => "ERC-20,ERC-721"})
+      assert %{"items" => multiple_type_items} = json_response(request_multiple, 200)
+      multiple_type_hashes = Enum.map(multiple_type_items, & &1["address_hash"])
+
+      assert Address.checksum(erc20_token.contract_address_hash) in multiple_type_hashes
+      assert Address.checksum(erc721_token.contract_address_hash) in multiple_type_hashes
+      refute Address.checksum(erc1155_token.contract_address_hash) in multiple_type_hashes
+    end
+
+    test "search filters tokens by holders_count_gt", %{conn: conn} do
+      high_holders_token = insert(:token, name: "HoldersAxHigh", holder_count: 12)
+      low_holders_token = insert(:token, name: "HoldersAxLow", holder_count: 2)
+
+      request = get(conn, "/api/v2/tokens/search", %{"q" => "ax", "holders_count_gt" => 5})
+      assert %{"items" => items} = json_response(request, 200)
+
+      address_hashes = Enum.map(items, & &1["address_hash"])
+
+      assert Address.checksum(high_holders_token.contract_address_hash) in address_hashes
+      refute Address.checksum(low_holders_token.contract_address_hash) in address_hashes
+    end
+
+    test "nft search returns only nft collections by default", %{conn: conn} do
+      erc20_token = insert(:token, name: "AxFungible", type: "ERC-20")
+      erc721_token = insert(:token, name: "AxCollectible", type: "ERC-721")
+      erc1155_token = insert(:token, name: "AxMulti", type: "ERC-1155")
+
+      request = get(conn, "/api/v2/tokens/nfts/search", %{"q" => "ax"})
+      assert %{"items" => items} = json_response(request, 200)
+
+      address_hashes = Enum.map(items, & &1["address_hash"])
+      assert Address.checksum(erc721_token.contract_address_hash) in address_hashes
+      assert Address.checksum(erc1155_token.contract_address_hash) in address_hashes
+      refute Address.checksum(erc20_token.contract_address_hash) in address_hashes
+      assert Enum.all?(items, &(&1["type"] in ["ERC-721", "ERC-1155", "ERC-404"]))
+    end
+
+    test "nft search supports nft type filter", %{conn: conn} do
+      erc721_token = insert(:token, name: "AxNft721", type: "ERC-721")
+      erc1155_token = insert(:token, name: "AxNft1155", type: "ERC-1155")
+
+      request = get(conn, "/api/v2/tokens/nfts/search", %{"q" => "ax", "type" => "ERC-1155"})
+      assert %{"items" => items} = json_response(request, 200)
+
+      assert Enum.all?(items, &(&1["type"] == "ERC-1155"))
+      address_hashes = Enum.map(items, & &1["address_hash"])
+      assert Address.checksum(erc1155_token.contract_address_hash) in address_hashes
+      refute Address.checksum(erc721_token.contract_address_hash) in address_hashes
+    end
+
+    test "search endpoints require at least two characters in q", %{conn: conn} do
+      token_search_request = get(conn, "/api/v2/tokens/search", %{"q" => "a"})
+      nft_search_request = get(conn, "/api/v2/tokens/nfts/search", %{"q" => "a"})
+
+      assert %{"errors" => [_ | _]} = json_response(token_search_request, 422)
+      assert %{"errors" => [_ | _]} = json_response(nft_search_request, 422)
+    end
   end
 
   describe "/tokens/{address_hash}/instances" do

@@ -66,6 +66,8 @@ defmodule BlockScoutWeb.Routers.TokensApiV2Router do
     end
 
     get("/", V2.TokenController, :tokens_list)
+    get("/search", V2.TokenController, :search_tokens)
+    get("/nfts/search", V2.TokenController, :search_nfts)
     get("/:address_hash_param", V2.TokenController, :token)
     get("/:address_hash_param/counters", V2.TokenController, :counters)
     get("/:address_hash_param/transfers", V2.TokenController, :transfers)

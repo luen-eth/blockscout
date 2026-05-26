@@ -36,6 +36,8 @@ defmodule BlockScoutWeb.Schemas.API.V2.General do
     @token_type_pattern ~r/^\[?(ERC-20|ERC-721|ERC-1155|ERC-404|ERC-7984)(,(ERC-20|ERC-721|ERC-1155|ERC-404|ERC-7984))*\]?$/i
   end
 
+  @nft_token_type_pattern ~r/^\[?(ERC-721|ERC-1155|ERC-404)(,(ERC-721|ERC-1155|ERC-404))*\]?$/i
+
   # Matches ISO-like datetime strings where separators between time fields can be ':' or percent-encoded '%3A'.
   # Accepts examples like:
   #  - "2025-10-12T09"
@@ -154,6 +156,20 @@ defmodule BlockScoutWeb.Schemas.API.V2.General do
   end
 
   @doc """
+  Returns a required parameter definition for a search query with minimum length.
+  """
+  @spec required_q_param(non_neg_integer()) :: Parameter.t()
+  def required_q_param(min_length \\ 1) do
+    %Parameter{
+      name: :q,
+      in: :query,
+      schema: %Schema{type: :string, minLength: min_length},
+      required: true,
+      description: "Search query filter"
+    }
+  end
+
+  @doc """
   Returns a parameter definition for a limit result items in the response.
   """
   @spec limit_param() :: Parameter.t()
@@ -164,6 +180,20 @@ defmodule BlockScoutWeb.Schemas.API.V2.General do
       schema: %Schema{type: :integer, nullable: true},
       required: false,
       description: "Limit result items in the response"
+    }
+  end
+
+  @doc """
+  Returns a parameter definition for filtering tokens by minimum holders count (exclusive).
+  """
+  @spec holders_count_gt_param() :: Parameter.t()
+  def holders_count_gt_param do
+    %Parameter{
+      name: :holders_count_gt,
+      in: :query,
+      schema: %Schema{type: :integer, minimum: 0, nullable: true},
+      required: false,
+      description: "Return tokens with holders_count greater than this value"
     }
   end
 
@@ -615,7 +645,7 @@ defmodule BlockScoutWeb.Schemas.API.V2.General do
           EmptyString,
           %Schema{
             type: :string,
-            pattern: @token_type_pattern
+            pattern: @nft_token_type_pattern
           }
         ]
       },

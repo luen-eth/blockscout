@@ -31,6 +31,7 @@ defmodule BlockScoutWeb.API.V2.TokenController do
   import BlockScoutWeb.PagingHelper,
     only: [
       chain_ids_filter_options: 1,
+      nft_types_options: 1,
       token_transfers_types_options: 1,
       tokens_sorting: 1
     ]
@@ -48,6 +49,7 @@ defmodule BlockScoutWeb.API.V2.TokenController do
   tags(["tokens"])
 
   @api_true [api?: true]
+  @min_search_query_length 2
 
   @token_options [api?: true, necessity_by_association: %{reputation_association() => :optional}]
 
@@ -597,18 +599,143 @@ defmodule BlockScoutWeb.API.V2.TokenController do
     options =
       params
       |> paging_options()
-      |> Keyword.update(:paging_options, default_paging_options(), fn %PagingOptions{
-                                                                        page_size: page_size
-                                                                      } = paging_options ->
-        maybe_parsed_limit = params[:limit]
-        %PagingOptions{paging_options | page_size: min(page_size, maybe_parsed_limit && abs(maybe_parsed_limit))}
-      end)
+      |> with_limit(params)
       |> Keyword.merge(token_transfers_types_options(params))
       |> Keyword.merge(tokens_sorting(params))
       |> Keyword.merge(@api_true)
       |> fetch_scam_token_toggle(conn)
 
     {tokens, next_page} = filter |> Token.list_top(options) |> split_list_by_page()
+
+    next_page_params = next_page |> next_page_params(tokens, params)
+
+    conn
+    |> put_status(200)
+    |> render(:tokens, %{tokens: tokens, next_page_params: next_page_params})
+  end
+
+  operation :search_tokens,
+    summary: "Search tokens by name or symbol with optional filtering",
+    description:
+      "Retrieves a paginated list of tokens matching the search query (case-insensitive substring match in name or symbol), with optional token type and holders count filters.",
+    parameters:
+      base_params() ++
+        [
+          required_q_param(@min_search_query_length),
+          token_type_param(),
+          holders_count_gt_param(),
+          limit_param(),
+          sort_param(["fiat_value", "holders_count", "circulating_market_cap"]),
+          order_param()
+        ] ++
+        define_paging_params([
+          "contract_address_hash",
+          "fiat_value",
+          "holders_count",
+          "is_name_null",
+          "market_cap",
+          "name",
+          "items_count"
+        ]),
+    responses: [
+      ok:
+        {"List of tokens matching the search criteria, with pagination.", "application/json",
+         paginated_response(
+           items: Schemas.Token,
+           next_page_params_example: %{
+             "contract_address_hash" => "0xbe9895146f7af43049ca1c1ae358b0541ea49704",
+             "fiat_value" => "4724.32",
+             "holders_count" => 59_731,
+             "is_name_null" => false,
+             "market_cap" => "570958125.135513",
+             "name" => "Wrapped Staked ETH",
+             "items_count" => 50
+           }
+         )},
+      unprocessable_entity: JsonErrorResponse.response()
+    ]
+
+  @doc """
+  Handles GET requests to `/api/v2/tokens/search` endpoint.
+  """
+  @spec search_tokens(Plug.Conn.t(), map()) :: Plug.Conn.t()
+  def search_tokens(conn, %{q: query} = params) do
+    options =
+      params
+      |> paging_options()
+      |> with_limit(params)
+      |> Keyword.merge(token_transfers_types_options(params))
+      |> Keyword.merge(tokens_sorting(params))
+      |> Keyword.merge(holders_count_gt_option(params))
+      |> Keyword.merge(@api_true)
+      |> fetch_scam_token_toggle(conn)
+
+    {tokens, next_page} = query |> Token.search(options) |> split_list_by_page()
+
+    next_page_params = next_page |> next_page_params(tokens, params)
+
+    conn
+    |> put_status(200)
+    |> render(:tokens, %{tokens: tokens, next_page_params: next_page_params})
+  end
+
+  operation :search_nfts,
+    summary: "Search NFT collections by name or symbol with optional filtering",
+    description:
+      "Retrieves a paginated list of NFT collections matching the search query (case-insensitive substring match in name or symbol), with optional NFT type and holders count filters.",
+    parameters:
+      base_params() ++
+        [
+          required_q_param(@min_search_query_length),
+          nft_token_type_param(),
+          holders_count_gt_param(),
+          limit_param(),
+          sort_param(["fiat_value", "holders_count", "circulating_market_cap"]),
+          order_param()
+        ] ++
+        define_paging_params([
+          "contract_address_hash",
+          "fiat_value",
+          "holders_count",
+          "is_name_null",
+          "market_cap",
+          "name",
+          "items_count"
+        ]),
+    responses: [
+      ok:
+        {"List of NFT collections matching the search criteria, with pagination.", "application/json",
+         paginated_response(
+           items: Schemas.Token,
+           next_page_params_example: %{
+             "contract_address_hash" => "0xbe9895146f7af43049ca1c1ae358b0541ea49704",
+             "fiat_value" => "4724.32",
+             "holders_count" => 59_731,
+             "is_name_null" => false,
+             "market_cap" => "570958125.135513",
+             "name" => "Wrapped Staked ETH",
+             "items_count" => 50
+           }
+         )},
+      unprocessable_entity: JsonErrorResponse.response()
+    ]
+
+  @doc """
+  Handles GET requests to `/api/v2/tokens/nfts/search` endpoint.
+  """
+  @spec search_nfts(Plug.Conn.t(), map()) :: Plug.Conn.t()
+  def search_nfts(conn, %{q: query} = params) do
+    options =
+      params
+      |> paging_options()
+      |> with_limit(params)
+      |> Keyword.merge(nft_search_types_options(params))
+      |> Keyword.merge(tokens_sorting(params))
+      |> Keyword.merge(holders_count_gt_option(params))
+      |> Keyword.merge(@api_true)
+      |> fetch_scam_token_toggle(conn)
+
+    {tokens, next_page} = query |> Token.search(options) |> split_list_by_page()
 
     next_page_params = next_page |> next_page_params(tokens, params)
 
@@ -799,5 +926,32 @@ defmodule BlockScoutWeb.API.V2.TokenController do
          token
        ) do
     %Instance{token_instance | token: token}
+  end
+
+  defp with_limit(options, params) do
+    Keyword.update(options, :paging_options, default_paging_options(), fn %PagingOptions{
+                                                                            page_size: page_size
+                                                                          } = paging_options ->
+      maybe_parsed_limit = params[:limit] || params["limit"]
+      resolved_limit = if is_integer(maybe_parsed_limit), do: abs(maybe_parsed_limit), else: page_size
+      %PagingOptions{paging_options | page_size: min(page_size, resolved_limit)}
+    end)
+  end
+
+  defp holders_count_gt_option(%{holders_count_gt: holders_count_gt}) when is_integer(holders_count_gt),
+    do: [holders_count_gt: holders_count_gt]
+
+  defp holders_count_gt_option(%{"holders_count_gt" => holders_count_gt}) when is_integer(holders_count_gt),
+    do: [holders_count_gt: holders_count_gt]
+
+  defp holders_count_gt_option(_), do: []
+
+  defp nft_search_types_options(params) do
+    type_provided? = Map.has_key?(params, :type) || Map.has_key?(params, "type")
+
+    case {type_provided?, nft_types_options(params)} do
+      {false, _} -> [token_type: Token.allowed_nft_type_labels()]
+      {true, token_type_options} -> token_type_options
+    end
   end
 end
