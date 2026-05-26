@@ -1,4 +1,5 @@
 # App artifacts
+/graphify-out
 /_build
 /apps/*/cover
 /apps/*/logs
